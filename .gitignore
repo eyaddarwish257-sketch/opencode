@@ -1,0 +1,18 @@
+node_modules/
+.next/
+out/
+dist/
+.env
+.env.local
+.env*.local
+*.tsbuildinfo
+next-env.d.ts
+*.db
+*.sqlite
+Dockerfile
+docker-compose.yml
+
+# Secrets
+start-server.bat
+scripts/apply-*.mjs
+.env.local
