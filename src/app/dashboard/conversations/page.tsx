@@ -301,7 +301,7 @@ export default function ConversationsPage() {
               value={messageInput}
               onChange={(e) => setMessageInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+                if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
                   e.preventDefault()
                   handleSendMessage()
                 }

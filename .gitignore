@@ -16,3 +16,4 @@ docker-compose.yml
 start-server.bat
 scripts/apply-*.mjs
 .env.local
+.vercel
