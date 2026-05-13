@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { motion } from "framer-motion"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -8,26 +8,12 @@ import { Input } from "@/components/ui/input"
 import { Badge } from "@/components/ui/badge"
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Separator } from "@/components/ui/separator"
+import { createClient } from "@/lib/supabase/client"
+import { useSupabase } from "@/providers/supabase-provider"
 import {
-  Users,
-  Plus,
-  Mail,
-  Copy,
-  Check,
-  Shield,
-  UserCog,
-  User,
-  MoreVertical,
-  Trash2,
-  Crown,
+  Users, Plus, Mail, Copy, Check, Shield, UserCog, User, MoreVertical, Trash2, Crown, Loader2,
 } from "lucide-react"
-
-const teamMembers = [
-  { id: "1", name: "John Doe", email: "john@company.com", role: "owner" as const, status: "active" },
-  { id: "2", name: "Sarah Smith", email: "sarah@company.com", role: "admin" as const, status: "active" },
-  { id: "3", name: "Mike Johnson", email: "mike@company.com", role: "member" as const, status: "active" },
-  { id: "4", name: "Emily Brown", email: "emily@company.com", role: "member" as const, status: "pending" },
-]
+import { toast } from "sonner"
 
 const roleIcons = {
   owner: Crown,
@@ -43,10 +29,40 @@ const roleColors = {
 
 export default function TeamPage() {
   const [inviteEmail, setInviteEmail] = useState("")
+  const [members, setMembers] = useState<any[]>([])
+  const [loading, setLoading] = useState(true)
   const [copied, setCopied] = useState(false)
+  const { team } = useSupabase()
+  const supabase = createClient()
+
+  useEffect(() => {
+    if (!team?.id) return
+    supabase.from("profiles").select("*").eq("team_id", team.id).then(({ data }) => {
+      if (data) setMembers(data)
+      setLoading(false)
+    })
+  }, [team?.id])
+
+  const handleInvite = async () => {
+    if (!inviteEmail.trim()) return
+    const { error } = await supabase.from("team_invitations").insert({
+      team_id: team!.id, email: inviteEmail, role: "member",
+    })
+    if (error) { toast.error("Invite failed: " + error.message); return }
+    toast.success("Invitation sent to " + inviteEmail)
+    setInviteEmail("")
+  }
+
+  const handleRemove = async (id: string) => {
+    if (!confirm("Remove this member?")) return
+    const { error } = await supabase.from("profiles").delete().eq("id", id)
+    if (error) { toast.error("Remove failed"); return }
+    toast.success("Member removed")
+    setMembers(members.filter(m => m.id !== id))
+  }
 
   const copyInviteLink = () => {
-    navigator.clipboard.writeText("https://app.supportai.com/invite/abc123")
+    navigator.clipboard.writeText(window.location.origin + "/signup")
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
   }
@@ -67,16 +83,21 @@ export default function TeamPage() {
             <CardHeader className="flex flex-row items-center justify-between">
               <div>
                 <CardTitle>Team Members</CardTitle>
-                <CardDescription>{teamMembers.length} members on your team</CardDescription>
+                <CardDescription>{members.length} members on your team</CardDescription>
               </div>
-              <Button size="sm" className="gap-2">
+              <Button size="sm" className="gap-2" onClick={handleInvite}>
                 <Plus className="w-4 h-4" />
                 Invite
               </Button>
             </CardHeader>
             <CardContent className="space-y-3">
-              {teamMembers.map((member, i) => {
-                const RoleIcon = roleIcons[member.role]
+              {loading ? (
+                <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin" /></div>
+              ) : members.length === 0 ? (
+                <p className="text-sm text-muted-foreground text-center py-8">No team members yet</p>
+              ) : members.map((member: any, i: number) => {
+                const role = member.role as keyof typeof roleIcons
+                const RoleIcon = roleIcons[role] || User
                 return (
                   <motion.div
                     key={member.id}
@@ -88,25 +109,25 @@ export default function TeamPage() {
                     <div className="flex items-center gap-3">
                       <Avatar className="w-10 h-10">
                         <AvatarFallback className="bg-primary/10 text-primary">
-                          {member.name.split(" ").map(n => n[0]).join("")}
+                          {(member.full_name || member.email || "?").split(" ").map((n: string) => n[0]).join("")}
                         </AvatarFallback>
                       </Avatar>
                       <div>
                         <div className="flex items-center gap-2">
-                          <span className="text-sm font-medium">{member.name}</span>
-                          <RoleIcon className={`w-3.5 h-3.5 ${roleColors[member.role]}`} />
+                          <span className="text-sm font-medium">{member.full_name || member.email}</span>
+                          <RoleIcon className={`w-3.5 h-3.5 ${roleColors[role] || "text-muted-foreground"}`} />
                         </div>
                         <p className="text-xs text-muted-foreground">{member.email}</p>
                       </div>
                     </div>
                     <div className="flex items-center gap-3">
-                      <Badge variant={member.status === "active" ? "success" : "warning"}>
-                        {member.status}
-                      </Badge>
-                      <Badge variant="secondary" className="capitalize">{member.role}</Badge>
-                      <Button variant="ghost" size="icon" className="w-8 h-8 opacity-0 group-hover:opacity-100">
-                        <MoreVertical className="w-4 h-4" />
-                      </Button>
+                      <Badge variant="success">active</Badge>
+                      <Badge variant="secondary" className="capitalize">{role}</Badge>
+                      {role !== "owner" && (
+                        <Button variant="ghost" size="icon" className="w-8 h-8 opacity-0 group-hover:opacity-100 text-destructive" onClick={() => handleRemove(member.id)}>
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      )}
                     </div>
                   </motion.div>
                 )
@@ -132,7 +153,7 @@ export default function TeamPage() {
                     value={inviteEmail}
                     onChange={(e) => setInviteEmail(e.target.value)}
                   />
-                  <Button size="icon"><Plus className="w-4 h-4" /></Button>
+                  <Button size="icon" onClick={handleInvite}><Plus className="w-4 h-4" /></Button>
                 </div>
               </div>
 
@@ -141,7 +162,7 @@ export default function TeamPage() {
               <div className="space-y-2">
                 <label className="text-sm font-medium">Or share invite link</label>
                 <div className="flex gap-2">
-                  <Input value="https://app.supportai.com/invite/abc123" readOnly className="text-xs" />
+                  <Input value={typeof window !== "undefined" ? window.location.origin + "/signup" : ""} readOnly className="text-xs" />
                   <Button variant="outline" size="icon" onClick={copyInviteLink}>
                     {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                   </Button>
@@ -157,11 +178,11 @@ export default function TeamPage() {
             <CardContent className="space-y-4">
               <div className="flex items-center justify-between">
                 <span className="text-sm">Current plan</span>
-                <Badge variant="info">Growth</Badge>
+                <Badge variant="info" className="capitalize">{team?.plan || "free"}</Badge>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm">Seats used</span>
-                <span className="font-semibold">{teamMembers.length}/10</span>
+                <span className="font-semibold">{members.length}/10</span>
               </div>
               <div className="h-2 bg-muted rounded-full overflow-hidden">
                 <div className="h-full w-2/5 bg-primary rounded-full" />

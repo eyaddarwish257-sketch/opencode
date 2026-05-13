@@ -5,72 +5,55 @@ import { motion } from "framer-motion"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
+import { Skeleton } from "@/components/ui/skeleton"
 import { createClient } from "@/lib/supabase/client"
 import { useSupabase } from "@/providers/supabase-provider"
 import {
-  MessageSquare,
-  Users,
-  Bot,
-  Clock,
-  TrendingUp,
-  ArrowUpRight,
-  ArrowDownRight,
-  Activity,
-  Sparkles,
-  BookOpen,
-  Settings,
+  MessageSquare, Users, Bot, Clock, TrendingUp,
+  ArrowUpRight, ArrowDownRight, Activity, Sparkles,
+  BookOpen, Settings,
 } from "lucide-react"
 import Link from "next/link"
+import type { Conversation, Message } from "@/types"
 
 const fadeInUp = {
   initial: { opacity: 0, y: 20 },
   animate: { opacity: 1, y: 0 },
 }
 
-const statCards = [
-  {
-    title: "Total Conversations",
-    value: "1,284",
-    change: "+12.5%",
-    trend: "up",
-    icon: MessageSquare,
-    color: "from-blue-500 to-cyan-500",
-  },
-  {
-    title: "Active Customers",
-    value: "573",
-    change: "+8.2%",
-    trend: "up",
-    icon: Users,
-    color: "from-purple-500 to-pink-500",
-  },
-  {
-    title: "AI Responses",
-    value: "8,421",
-    change: "+23.1%",
-    trend: "up",
-    icon: Bot,
-    color: "from-emerald-500 to-teal-500",
-  },
-  {
-    title: "Avg. Response Time",
-    value: "1.2s",
-    change: "-15.3%",
-    trend: "down",
-    icon: Clock,
-    color: "from-orange-500 to-red-500",
-  },
-]
-
-const recentConversations = [
-  { id: "1", customer: "Sarah Johnson", message: "I need help with my order #1234", status: "active", time: "2m ago", platform: "web" },
-  { id: "2", customer: "Mike Chen", message: "Can you tell me about your pricing?", status: "waiting", time: "5m ago", platform: "whatsapp" },
-  { id: "3", customer: "Emily Davis", message: "The API integration is not working", status: "escalated", time: "12m ago", platform: "telegram" },
-  { id: "4", customer: "Alex Kim", message: "Thanks for the quick help!", status: "resolved", time: "1h ago", platform: "web" },
-]
-
 export default function DashboardPage() {
   const { team } = useSupabase()
+  const supabase = createClient()
+  const [stats, setStats] = useState({
+    totalConversations: 0, activeConversations: 0,
+    aiResponses: 0, resolvedToday: 0,
+  })
+  const [recentConvs, setRecentConvs] = useState<Conversation[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!team?.id) return
+    const load = async () => {
+      const today = new Date().toISOString().split("T")[0]
+
+      const { count: total } = await supabase.from("conversations").select("*", { count: "exact", head: true }).eq("team_id", team.id)
+      const { count: active } = await supabase.from("conversations").select("*", { count: "exact", head: true }).eq("team_id", team.id).eq("status", "active")
+      const { count: aiMsgs } = await supabase.from("messages").select("*", { count: "exact", head: true }).eq("role", "assistant")
+      const { count: resolved } = await supabase.from("conversations").select("*", { count: "exact", head: true }).eq("team_id", team.id).eq("status", "resolved")
+
+      const { data: recent } = await supabase
+        .from("conversations").select("*").eq("team_id", team.id)
+        .order("last_message_at", { ascending: false }).limit(5)
+
+      setStats({
+        totalConversations: total || 0, activeConversations: active || 0,
+        aiResponses: aiMsgs || 0, resolvedToday: resolved || 0,
+      })
+      if (recent) setRecentConvs(recent as Conversation[])
+      setLoading(false)
+    }
+    load()
+  }, [team?.id])
 
   return (
     <div className="space-y-6">
@@ -92,27 +75,31 @@ export default function DashboardPage() {
 
       {/* Stats Grid */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        {statCards.map((stat, i) => (
-          <motion.div
-            key={stat.title}
-            variants={fadeInUp}
-            initial="initial"
-            animate="animate"
-            transition={{ delay: i * 0.1 }}
-          >
-            <Card className="relative overflow-hidden group hover:shadow-md transition-all">
+        {[
+          { title: "Total Conversations", value: stats.totalConversations.toLocaleString(), icon: MessageSquare, color: "from-blue-500 to-cyan-500" },
+          { title: "Active Now", value: stats.activeConversations.toLocaleString(), icon: Users, color: "from-purple-500 to-pink-500" },
+          { title: "AI Responses", value: stats.aiResponses.toLocaleString(), icon: Bot, color: "from-emerald-500 to-teal-500" },
+          { title: "Resolved Today", value: stats.resolvedToday.toLocaleString(), icon: TrendingUp, color: "from-orange-500 to-red-500" },
+        ].map((stat, i) => (
+          <motion.div key={stat.title} variants={fadeInUp} initial="initial" animate="animate" transition={{ delay: i * 0.1 }}>
+            <Card>
               <CardContent className="p-6">
                 <div className="flex items-center justify-between mb-4">
                   <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${stat.color} p-2`}>
                     <stat.icon className="w-full h-full text-white" />
                   </div>
-                  <Badge variant={stat.trend === "up" ? "success" : "warning"} className="gap-1">
-                    {stat.trend === "up" ? <ArrowUpRight className="w-3 h-3" /> : <ArrowDownRight className="w-3 h-3" />}
-                    {stat.change}
-                  </Badge>
                 </div>
-                <p className="text-2xl font-bold">{stat.value}</p>
-                <p className="text-sm text-muted-foreground">{stat.title}</p>
+                {loading ? (
+                  <>
+                    <Skeleton className="h-8 w-24 mb-1" />
+                    <Skeleton className="h-4 w-32" />
+                  </>
+                ) : (
+                  <>
+                    <p className="text-2xl font-bold">{stat.value}</p>
+                    <p className="text-sm text-muted-foreground">{stat.title}</p>
+                  </>
+                )}
               </CardContent>
             </Card>
           </motion.div>
@@ -129,29 +116,36 @@ export default function DashboardPage() {
             </CardHeader>
             <CardContent>
               <div className="space-y-4">
-                {recentConversations.map((conv) => (
-                  <Link
-                    key={conv.id}
-                    href={`/dashboard/conversations/${conv.id}`}
-                    className="flex items-start gap-3 p-3 rounded-lg hover:bg-muted/50 transition-all group"
-                  >
+                {loading ? (
+                  Array.from({ length: 4 }).map((_, i) => (
+                    <div key={i} className="flex items-start gap-3 p-3">
+                      <Skeleton className="w-9 h-9 rounded-full shrink-0" />
+                      <div className="flex-1 space-y-2">
+                        <Skeleton className="h-4 w-32" />
+                        <Skeleton className="h-3 w-48" />
+                      </div>
+                    </div>
+                  ))
+                ) : recentConvs.length === 0 ? (
+                  <p className="text-sm text-muted-foreground text-center py-4">No conversations yet</p>
+                ) : recentConvs.map((conv) => (
+                  <Link key={conv.id} href={`/dashboard/conversations/${conv.id}`}
+                    className="flex items-start gap-3 p-3 rounded-lg hover:bg-muted/50 transition-all group">
                     <div className="w-9 h-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                      {conv.customer.charAt(0)}
+                      {conv.customer_name?.charAt(0) || "?"}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium">{conv.customer}</span>
+                        <span className="text-sm font-medium">{conv.customer_name || "Unknown"}</span>
                         <Badge variant={
                           conv.status === "active" ? "success" :
                           conv.status === "escalated" ? "destructive" :
                           conv.status === "resolved" ? "secondary" : "warning"
-                        } className="text-[10px] px-1.5 py-0">
-                          {conv.status}
-                        </Badge>
+                        } className="text-[10px] px-1.5 py-0">{conv.status}</Badge>
                       </div>
-                      <p className="text-sm text-muted-foreground truncate mt-0.5">{conv.message}</p>
+                      <p className="text-xs text-muted-foreground truncate mt-0.5">{conv.platform} · {new Date(conv.last_message_at).toLocaleDateString()}</p>
                     </div>
-                    <span className="text-xs text-muted-foreground shrink-0">{conv.time}</span>
+                    <span className="text-xs text-muted-foreground shrink-0">{conv.message_count} msgs</span>
                   </Link>
                 ))}
               </div>

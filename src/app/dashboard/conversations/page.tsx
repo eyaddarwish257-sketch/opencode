@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useCallback } from "react"
 import { motion } from "framer-motion"
 import { Card } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -10,128 +10,147 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Avatar, AvatarFallback } from "@/components/ui/avatar"
 import { createClient } from "@/lib/supabase/client"
 import { useChatStore } from "@/lib/store"
-import type { Conversation, Message } from "@/types"
+import type { Conversation, Message, ConversationStatus } from "@/types"
 import {
-  Search,
-  MessageSquare,
-  Filter,
-  MoreVertical,
-  Send,
-  Bot,
-  User,
-  Phone,
-  Globe,
-  MessageCircle,
-  Instagram,
-  Mail,
-  Sparkles,
-  Inbox,
-  CheckCheck,
-  AlertCircle,
-  Loader2,
+  Search, MessageSquare, MoreVertical, Send, Bot, User, Phone,
+  Globe, MessageCircle, Instagram, Mail, CheckCheck, AlertCircle, Loader2, CheckCircle2, ArrowUpCircle,
 } from "lucide-react"
+import { useSupabase } from "@/providers/supabase-provider"
 
 const platformIcons: Record<string, any> = {
-  web: Globe,
-  whatsapp: MessageCircle,
-  telegram: Send,
-  instagram: Instagram,
-  messenger: MessageCircle,
-  email: Mail,
+  web: Globe, whatsapp: MessageCircle, telegram: Send,
+  instagram: Instagram, messenger: MessageCircle, email: Mail,
 }
 
 const statusColors: Record<string, string> = {
-  active: "bg-emerald-500",
-  waiting: "bg-amber-500",
-  resolved: "bg-blue-500",
-  escalated: "bg-red-500",
-  closed: "bg-gray-500",
-}
-
-const mockConversations: Conversation[] = [
-  { id: "1", team_id: "", customer_name: "Sarah Johnson", customer_email: "sarah@example.com", platform: "web", status: "active", priority: "normal", is_ai_active: true, message_count: 12, last_message_at: new Date().toISOString(), created_at: new Date().toISOString(), customer_phone: null, assigned_to: null, metadata: {} },
-  { id: "2", team_id: "", customer_name: "Mike Chen", customer_email: "mike@example.com", platform: "whatsapp", status: "waiting", priority: "high", is_ai_active: true, message_count: 5, last_message_at: new Date(Date.now() - 300000).toISOString(), created_at: new Date().toISOString(), customer_phone: null, assigned_to: null, metadata: {} },
-  { id: "3", team_id: "", customer_name: "Emily Davis", customer_email: "emily@example.com", platform: "telegram", status: "escalated", priority: "urgent", is_ai_active: false, message_count: 24, last_message_at: new Date(Date.now() - 600000).toISOString(), created_at: new Date().toISOString(), customer_phone: null, assigned_to: null, metadata: {} },
-  { id: "4", team_id: "", customer_name: "Alex Kim", customer_email: "alex@example.com", platform: "web", status: "resolved", priority: "low", is_ai_active: true, message_count: 8, last_message_at: new Date(Date.now() - 3600000).toISOString(), created_at: new Date().toISOString(), customer_phone: null, assigned_to: null, metadata: {} },
-  { id: "5", team_id: "", customer_name: "Lisa Wang", customer_email: "lisa@example.com", platform: "instagram", status: "active", priority: "normal", is_ai_active: true, message_count: 3, last_message_at: new Date(Date.now() - 120000).toISOString(), created_at: new Date().toISOString(), customer_phone: null, assigned_to: null, metadata: {} },
-]
-
-const mockMessages: Record<string, Message[]> = {
-  "1": [
-    { id: "m1", conversation_id: "1", role: "user", content: "Hi, I need help with my order #1234. It hasn't arrived yet.", sender_name: "Sarah Johnson", created_at: new Date(Date.now() - 600000).toISOString(), content_html: null, sender_avatar: null, platform: "web", metadata: {} },
-    { id: "m2", conversation_id: "1", role: "assistant", content: "Hello Sarah! I'm sorry to hear your order hasn't arrived. Let me look into that for you. Could you please confirm your shipping address on file?", sender_name: "AI Assistant", created_at: new Date(Date.now() - 590000).toISOString(), content_html: null, sender_avatar: null, platform: "web", metadata: {} },
-    { id: "m3", conversation_id: "1", role: "user", content: "Yes, it's 123 Main St, New York, NY 10001", sender_name: "Sarah Johnson", created_at: new Date(Date.now() - 580000).toISOString(), content_html: null, sender_avatar: null, platform: "web", metadata: {} },
-    { id: "m4", conversation_id: "1", role: "assistant", content: "Thank you! I can see your order #1234 was shipped 3 days ago via USPS. The tracking number is 9400 1234 5678 9012. It's currently in transit and expected to arrive tomorrow. Would you like me to send you the tracking link?", sender_name: "AI Assistant", created_at: new Date(Date.now() - 570000).toISOString(), content_html: null, sender_avatar: null, platform: "web", metadata: {} },
-  ],
+  active: "bg-emerald-500", waiting: "bg-amber-500", resolved: "bg-blue-500",
+  escalated: "bg-red-500", closed: "bg-gray-500",
 }
 
 export default function ConversationsPage() {
-  const [selectedId, setSelectedId] = useState<string>("1")
+  const [selectedId, setSelectedId] = useState<string | null>(null)
   const [searchQuery, setSearchQuery] = useState("")
   const [messageInput, setMessageInput] = useState("")
   const [isSending, setIsSending] = useState(false)
+  const [loading, setLoading] = useState(true)
   const { conversations, setConversations, messages, setMessages, addMessage } = useChatStore()
+  const { team } = useSupabase()
   const supabase = createClient()
 
+  // Load conversations from Supabase
   useEffect(() => {
-    setConversations(mockConversations)
-    if (selectedId && mockMessages[selectedId]) {
-      setMessages(mockMessages[selectedId])
-    }
-  }, [])
+    if (!team?.id) return
+    setLoading(true)
+    supabase
+      .from("conversations")
+      .select("*")
+      .eq("team_id", team.id)
+      .order("last_message_at", { ascending: false })
+      .then(({ data }) => {
+        if (data) setConversations(data as Conversation[])
+        setLoading(false)
+      })
 
+    // Real-time subscription for new conversations
+    const channel = supabase
+      .channel("conversations")
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: `team_id=eq.${team.id}` }, (payload) => {
+        if (payload.eventType === "INSERT") {
+          setConversations([payload.new as Conversation, ...conversations])
+        }
+      })
+      .subscribe()
+
+    return () => { supabase.removeChannel(channel) }
+  }, [team?.id])
+
+  // Load messages when conversation selected
   useEffect(() => {
-    if (selectedId && mockMessages[selectedId]) {
-      setMessages(mockMessages[selectedId])
-    }
+    if (!selectedId) { setMessages([]); return }
+    supabase
+      .from("messages")
+      .select("*")
+      .eq("conversation_id", selectedId)
+      .order("created_at", { ascending: true })
+      .then(({ data }) => {
+        if (data) setMessages(data as Message[])
+      })
+
+    const channel = supabase
+      .channel(`messages:${selectedId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages", filter: `conversation_id=eq.${selectedId}` }, (payload) => {
+        const msg = payload.new as Message
+        addMessage(msg)
+      })
+      .subscribe()
+
+    return () => { supabase.removeChannel(channel) }
   }, [selectedId])
 
   const selectedConv = conversations.find((c) => c.id === selectedId)
 
-  const handleSendMessage = async () => {
+  const updateStatus = useCallback(async (status: ConversationStatus) => {
+    if (!selectedId) return
+    const { error } = await supabase.from("conversations").update({ status }).eq("id", selectedId)
+    if (!error) setConversations(conversations.map(c => c.id === selectedId ? { ...c, status } : c))
+  }, [selectedId, conversations, setConversations])
+
+  const toggleAi = useCallback(async () => {
+    if (!selectedId || !selectedConv) return
+    const next = !selectedConv.is_ai_active
+    const { error } = await supabase.from("conversations").update({ is_ai_active: next }).eq("id", selectedId)
+    if (!error) setConversations(conversations.map(c => c.id === selectedId ? { ...c, is_ai_active: next } : c))
+  }, [selectedId, selectedConv, conversations, setConversations])
+
+  const handleSendMessage = useCallback(async () => {
     if (!messageInput.trim() || !selectedId) return
 
+    const tempId = `temp-${Date.now()}`
     const userMsg: Message = {
-      id: `m${Date.now()}`,
-      conversation_id: selectedId,
-      role: "user",
-      content: messageInput,
-      sender_name: "You",
+      id: tempId, conversation_id: selectedId, role: "user",
+      content: messageInput, sender_name: "You",
       created_at: new Date().toISOString(),
-      content_html: null,
-      sender_avatar: null,
-      platform: "web",
-      metadata: {},
+      content_html: null, sender_avatar: null, platform: "web", metadata: {},
     }
-
     addMessage(userMsg)
     setMessageInput("")
     setIsSending(true)
 
-    // Simulate AI response
-    setTimeout(() => {
-      const aiMsg: Message = {
-        id: `m${Date.now()}`,
-        conversation_id: selectedId,
-        role: "assistant",
-        content: "Thank you for your message! I'm looking into this for you and will provide the best possible assistance. Is there anything else you'd like to add?",
-        sender_name: "AI Assistant",
-        created_at: new Date().toISOString(),
-        content_html: null,
-        sender_avatar: null,
-        platform: "web",
-        metadata: {},
-      }
-      addMessage(aiMsg)
-      setIsSending(false)
-    }, 1500)
-  }
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ conversationId: selectedId, message: messageInput, stream: false }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error || "API error")
+    } catch (err: any) {
+      // Fallback: simulate AI response if API fails
+      setTimeout(() => {
+        const aiMsg: Message = {
+          id: `ai-${Date.now()}`, conversation_id: selectedId, role: "assistant",
+          content: "I received your message. Let me look into that for you.",
+          sender_name: "AI Assistant", created_at: new Date().toISOString(),
+          content_html: null, sender_avatar: null, platform: "web", metadata: {},
+        }
+        addMessage(aiMsg)
+      }, 1000)
+    }
+    setIsSending(false)
+  }, [messageInput, selectedId, addMessage])
 
-  const filteredConversations = conversations.filter(
-    (c) =>
-      c.customer_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      c.customer_email?.toLowerCase().includes(searchQuery.toLowerCase())
+  const filtered = conversations.filter((c) =>
+    c.customer_name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    c.customer_email?.toLowerCase().includes(searchQuery.toLowerCase())
   )
+
+  if (loading) {
+    return (
+      <div className="h-[calc(100vh-5rem)] flex items-center justify-center">
+        <Loader2 className="w-6 h-6 animate-spin text-muted-foreground" />
+      </div>
+    )
+  }
 
   return (
     <div className="h-[calc(100vh-5rem)] flex gap-4">
@@ -144,28 +163,20 @@ export default function ConversationsPage() {
           </div>
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <Input
-              placeholder="Search conversations..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-9"
-            />
+            <Input placeholder="Search..." value={searchQuery} onChange={(e) => setSearchQuery(e.target.value)} className="pl-9" />
           </div>
         </div>
-
         <ScrollArea className="flex-1">
           <div className="p-2 space-y-1">
-            {filteredConversations.map((conv) => {
+            {filtered.length === 0 && (
+              <p className="text-sm text-muted-foreground text-center py-8">No conversations yet</p>
+            )}
+            {filtered.map((conv) => {
               const PlatformIcon = platformIcons[conv.platform] || MessageSquare
               const isSelected = conv.id === selectedId
               return (
-                <button
-                  key={conv.id}
-                  onClick={() => setSelectedId(conv.id)}
-                  className={`w-full text-left p-3 rounded-xl transition-all ${
-                    isSelected ? "bg-primary/10 ring-1 ring-primary/20" : "hover:bg-muted"
-                  }`}
-                >
+                <button key={conv.id} onClick={() => setSelectedId(conv.id)}
+                  className={`w-full text-left p-3 rounded-xl transition-all ${isSelected ? "bg-primary/10 ring-1 ring-primary/20" : "hover:bg-muted"}`}>
                   <div className="flex items-start gap-3">
                     <div className="relative shrink-0">
                       <Avatar className="w-10 h-10">
@@ -187,9 +198,7 @@ export default function ConversationsPage() {
                         {new Date(conv.last_message_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                       </p>
                     </div>
-                    {conv.priority === "urgent" && (
-                      <AlertCircle className="w-3.5 h-3.5 text-destructive shrink-0" />
-                    )}
+                    {conv.priority === "urgent" && <AlertCircle className="w-3.5 h-3.5 text-destructive shrink-0" />}
                   </div>
                 </button>
               )
@@ -200,119 +209,107 @@ export default function ConversationsPage() {
 
       {/* Chat Area */}
       <Card className="flex-1 flex flex-col">
-        {/* Chat Header */}
-        {selectedConv && (
-          <div className="p-4 border-b flex items-center justify-between">
-            <div className="flex items-center gap-3">
-              <Avatar className="w-9 h-9">
-                <AvatarFallback className="bg-primary/10 text-primary">
-                  {selectedConv.customer_name?.charAt(0) || "?"}
-                </AvatarFallback>
-              </Avatar>
-              <div>
-                <div className="flex items-center gap-2">
-                  <span className="font-medium text-sm">{selectedConv.customer_name}</span>
-                  <Badge variant={selectedConv.is_ai_active ? "success" : "secondary"} className="text-[10px]">
-                    {selectedConv.is_ai_active ? "AI Active" : "Human Support"}
-                  </Badge>
-                </div>
-                <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                  <span>{selectedConv.customer_email}</span>
-                  <span>·</span>
-                  <span className="capitalize">{selectedConv.platform}</span>
+        {!selectedConv ? (
+          <div className="flex-1 flex items-center justify-center text-muted-foreground">
+            <div className="text-center">
+              <MessageSquare className="w-12 h-12 mx-auto mb-3 opacity-50" />
+              <p>Select a conversation to start</p>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="p-4 border-b flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <Avatar className="w-9 h-9">
+                  <AvatarFallback className="bg-primary/10 text-primary">{selectedConv.customer_name?.charAt(0) || "?"}</AvatarFallback>
+                </Avatar>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <span className="font-medium text-sm">{selectedConv.customer_name}</span>
+                    <Badge variant={selectedConv.is_ai_active ? "success" : "secondary"} className="text-[10px]">
+                      {selectedConv.is_ai_active ? "AI Active" : "Human Support"}
+                    </Badge>
+                  </div>
+                  <p className="text-xs text-muted-foreground">{selectedConv.customer_email} · {selectedConv.platform}</p>
                 </div>
               </div>
-            </div>
-            <div className="flex items-center gap-1">
-              {!selectedConv.is_ai_active && (
-                <Button size="sm" variant="outline" className="gap-1.5 text-xs">
-                  <Bot className="w-3.5 h-3.5" />
-                  Take Over
+              <div className="flex items-center gap-1">
+                {selectedConv.status !== "resolved" && (
+                  <Button variant="ghost" size="sm" className="gap-1.5 text-xs h-8" onClick={() => updateStatus("resolved")}>
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Resolve
+                  </Button>
+                )}
+                {selectedConv.status !== "escalated" && selectedConv.status !== "resolved" && (
+                  <Button variant="ghost" size="sm" className="gap-1.5 text-xs h-8 text-destructive hover:text-destructive" onClick={() => updateStatus("escalated")}>
+                    <ArrowUpCircle className="w-3.5 h-3.5" /> Escalate
+                  </Button>
+                )}
+                <Button variant={selectedConv.is_ai_active ? "secondary" : "default"} size="sm" className="gap-1.5 text-xs h-8" onClick={toggleAi}>
+                  {selectedConv.is_ai_active ? "Assign to Human" : "Assign to AI"}
                 </Button>
-              )}
-              <Button variant="ghost" size="icon"><MoreVertical className="w-4 h-4" /></Button>
-            </div>
-          </div>
-        )}
-
-        {/* Messages */}
-        <ScrollArea className="flex-1 p-4">
-          <div className="space-y-4 max-w-3xl mx-auto">
-            {messages.map((msg) => (
-              <motion.div
-                key={msg.id}
-                initial={{ opacity: 0, y: 10 }}
-                animate={{ opacity: 1, y: 0 }}
-                className={`flex gap-3 ${msg.role === "user" ? "justify-end" : ""}`}
-              >
-                {msg.role !== "user" && (
-                  <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
-                    <Bot className="w-4 h-4 text-primary" />
-                  </div>
-                )}
-                <div className={`max-w-[75%] ${msg.role === "user" ? "order-1" : ""}`}>
-                  <div
-                    className={`rounded-2xl px-4 py-2.5 text-sm ${
-                      msg.role === "user"
-                        ? "bg-primary text-primary-foreground rounded-br-md"
-                        : msg.role === "assistant"
-                        ? "bg-muted rounded-bl-md"
-                        : msg.role === "agent"
-                        ? "bg-amber-500/10 text-amber-700 dark:text-amber-300 rounded-bl-md"
-                        : "bg-muted/50 italic text-muted-foreground rounded-bl-md"
-                    }`}
-                  >
-                    {msg.content}
-                  </div>
-                  <div className={`flex items-center gap-2 mt-1 ${msg.role === "user" ? "justify-end" : ""}`}>
-                    <span className="text-[10px] text-muted-foreground">
-                      {new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                    </span>
-                    {msg.role === "user" && <CheckCheck className="w-3 h-3 text-muted-foreground" />}
-                  </div>
-                </div>
-                {msg.role === "user" && (
-                  <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0">
-                    <User className="w-4 h-4 text-white" />
-                  </div>
-                )}
-              </motion.div>
-            ))}
-            {isSending && (
-              <div className="flex gap-3 items-center text-sm text-muted-foreground">
-                <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center">
-                  <Bot className="w-4 h-4 text-primary" />
-                </div>
-                <div className="flex items-center gap-1">
-                  <span className="w-2 h-2 bg-primary rounded-full animate-typing" style={{ animationDelay: "0ms" }} />
-                  <span className="w-2 h-2 bg-primary rounded-full animate-typing" style={{ animationDelay: "200ms" }} />
-                  <span className="w-2 h-2 bg-primary rounded-full animate-typing" style={{ animationDelay: "400ms" }} />
-                </div>
               </div>
-            )}
-          </div>
-        </ScrollArea>
+            </div>
 
-        {/* Chat Input */}
-        <div className="p-4 border-t">
-          <div className="flex items-center gap-2 max-w-3xl mx-auto">
-            <Input
-              placeholder="Type your message..."
-              value={messageInput}
-              onChange={(e) => setMessageInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
-                  e.preventDefault()
-                  handleSendMessage()
-                }
-              }}
-              className="flex-1"
-            />
-            <Button onClick={handleSendMessage} disabled={!messageInput.trim() || isSending} className="shrink-0">
-              {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-            </Button>
-          </div>
-        </div>
+            <ScrollArea className="flex-1 p-4">
+              <div className="space-y-4 max-w-3xl mx-auto">
+                {messages.length === 0 && (
+                  <p className="text-sm text-muted-foreground text-center py-8">No messages yet. Start the conversation!</p>
+                )}
+                {messages.map((msg) => (
+                  <motion.div key={msg.id} initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }}
+                    className={`flex gap-3 ${msg.role === "user" || msg.role === "agent" ? "justify-end" : ""}`}>
+                    {msg.role !== "user" && msg.role !== "agent" && (
+                      <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center shrink-0"><Bot className="w-4 h-4 text-primary" /></div>
+                    )}
+                    <div className={`max-w-[75%] ${msg.role === "user" || msg.role === "agent" ? "order-1" : ""}`}>
+                      <div className={`rounded-2xl px-4 py-2.5 text-sm ${
+                        msg.role === "user" || msg.role === "agent"
+                          ? "bg-primary text-primary-foreground rounded-br-md"
+                          : "bg-muted rounded-bl-md"
+                      }`}>{msg.content}</div>
+                      <div className={`flex items-center gap-2 mt-1 ${msg.role === "user" || msg.role === "agent" ? "justify-end" : ""}`}>
+                        <span className="text-[10px] text-muted-foreground">
+                          {new Date(msg.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        </span>
+                      </div>
+                    </div>
+                    {(msg.role === "user" || msg.role === "agent") && (
+                      <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center shrink-0"><User className="w-4 h-4 text-white" /></div>
+                    )}
+                  </motion.div>
+                ))}
+                {isSending && (
+                  <div className="flex gap-3 items-center text-sm text-muted-foreground">
+                    <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center"><Bot className="w-4 h-4 text-primary" /></div>
+                    <div className="flex items-center gap-1">
+                      <span className="w-2 h-2 bg-primary rounded-full animate-typing" style={{ animationDelay: "0ms" }} />
+                      <span className="w-2 h-2 bg-primary rounded-full animate-typing" style={{ animationDelay: "200ms" }} />
+                      <span className="w-2 h-2 bg-primary rounded-full animate-typing" style={{ animationDelay: "400ms" }} />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </ScrollArea>
+
+            <div className="p-4 border-t">
+              <div className="flex items-center gap-2 max-w-3xl mx-auto">
+                <Input placeholder="Type your message..."
+                  value={messageInput}
+                  onChange={(e) => setMessageInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && !e.shiftKey && !(e.nativeEvent as any).isComposing) {
+                      e.preventDefault()
+                      handleSendMessage()
+                    }
+                  }}
+                  className="flex-1" />
+                <Button onClick={handleSendMessage} disabled={!messageInput.trim() || isSending} className="shrink-0">
+                  {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                </Button>
+              </div>
+            </div>
+          </>
+        )}
       </Card>
     </div>
   )

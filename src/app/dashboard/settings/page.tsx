@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import { motion } from "framer-motion"
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -10,19 +10,11 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Separator } from "@/components/ui/separator"
 import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { createClient } from "@/lib/supabase/client"
+import { useSupabase } from "@/providers/supabase-provider"
 import {
-  Bot,
-  Palette,
-  Bell,
-  Key,
-  Globe,
-  Sliders,
-  Save,
-  Smartphone,
-  Mail,
-  MessageSquare,
-  Send,
-  Users,
+  Bot, Palette, Bell, Key, Globe, Sliders, Save, Smartphone, Mail,
+  MessageSquare, Send, Users, Copy, Check, Loader2,
 } from "lucide-react"
 
 const models = [
@@ -40,6 +32,15 @@ const personalities = [
   { value: "custom", label: "Custom" },
 ]
 
+const platformDefs = [
+  { key: "web", icon: Globe, name: "Web Chat Widget", desc: "Embed on your website" },
+  { key: "whatsapp", icon: MessageSquare, name: "WhatsApp", desc: "Connect WhatsApp Business API" },
+  { key: "telegram", icon: Send, name: "Telegram", desc: "Connect Telegram bot" },
+  { key: "instagram", icon: MessageSquare, name: "Instagram", desc: "Connect Instagram messaging" },
+  { key: "messenger", icon: MessageSquare, name: "Facebook Messenger", desc: "Connect Messenger" },
+  { key: "email", icon: Mail, name: "Email", desc: "Forward support emails" },
+]
+
 const languages = [
   { value: "auto", label: "Auto-Detect" },
   { value: "en", label: "English" },
@@ -53,10 +54,37 @@ export default function SettingsPage() {
   const [personality, setPersonality] = useState("professional")
   const [language, setLanguage] = useState("auto")
   const [saved, setSaved] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [webhooks, setWebhooks] = useState<any[]>([])
+  const [loadingWebhooks, setLoadingWebhooks] = useState(true)
+  const [copiedIdx, setCopiedIdx] = useState<string | null>(null)
+  const supabase = createClient()
+  const { team } = useSupabase()
 
-  const handleSave = () => {
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
+  useEffect(() => {
+    if (!team?.id) return
+    supabase.from("webhook_endpoints").select("*").eq("team_id", team.id).then(({ data }) => {
+      if (data) setWebhooks(data)
+      setLoadingWebhooks(false)
+    })
+  }, [team?.id])
+
+  const handleSave = async () => {
+    setSaving(true)
+    try {
+      const res = await fetch("/api/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ aiSettings: { model, personality, language } }),
+      })
+      const json = await res.json()
+      if (!json.success) throw new Error(json.error)
+      setSaved(true)
+      setTimeout(() => setSaved(false), 2000)
+    } catch (e: any) {
+      alert("Save failed: " + e.message)
+    }
+    setSaving(false)
   }
 
   return (
@@ -253,29 +281,40 @@ export default function SettingsPage() {
               <CardDescription>Connect your support channels</CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
-              {[
-                { icon: Globe, name: "Web Chat Widget", desc: "Embed on your website", connected: true },
-                { icon: MessageSquare, name: "WhatsApp", desc: "Connect WhatsApp Business API", connected: false },
-                { icon: Send, name: "Telegram", desc: "Connect Telegram bot", connected: false },
-                { icon: MessageSquare, name: "Instagram", desc: "Connect Instagram messaging", connected: false },
-                { icon: MessageSquare, name: "Facebook Messenger", desc: "Connect Messenger", connected: false },
-                { icon: Mail, name: "Email", desc: "Forward support emails", connected: true },
-              ].map((integration) => (
-                <div key={integration.name} className="flex items-center justify-between p-4 rounded-lg border">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
-                      <integration.icon className="w-5 h-5" />
+              {loadingWebhooks ? (
+                <div className="flex justify-center py-8"><Loader2 className="w-5 h-5 animate-spin" /></div>
+              ) : platformDefs.map((platform) => {
+                const existing = webhooks.find(w => w.platform === platform.key)
+                const connected = !!existing
+                return (
+                  <div key={platform.name} className="flex items-center justify-between p-4 rounded-lg border">
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 rounded-lg bg-muted flex items-center justify-center">
+                        <platform.icon className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <p className="text-sm font-medium">{platform.name}</p>
+                        <p className="text-xs text-muted-foreground">{platform.desc}</p>
+                      </div>
                     </div>
-                    <div>
-                      <p className="text-sm font-medium">{integration.name}</p>
-                      <p className="text-xs text-muted-foreground">{integration.desc}</p>
+                    <div className="flex items-center gap-2">
+                      {connected && existing?.webhook_url && (
+                        <Button variant="ghost" size="sm" className="gap-1.5 text-xs h-8" onClick={() => {
+                          navigator.clipboard.writeText(existing.webhook_url)
+                          setCopiedIdx(existing.id)
+                          setTimeout(() => setCopiedIdx(null), 2000)
+                        }}>
+                          {copiedIdx === existing.id ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                          {copiedIdx === existing.id ? "Copied" : "Copy URL"}
+                        </Button>
+                      )}
+                      <Badge variant={connected ? "success" : "secondary"}>
+                        {connected ? "Connected" : "Disconnected"}
+                      </Badge>
                     </div>
                   </div>
-                  <Badge variant={integration.connected ? "success" : "secondary"}>
-                    {integration.connected ? "Connected" : "Connect"}
-                  </Badge>
-                </div>
-              ))}
+                )
+              })}
             </CardContent>
           </Card>
         </TabsContent>
